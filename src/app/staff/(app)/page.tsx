@@ -1,5 +1,6 @@
 import { addDays } from 'date-fns';
 import type { Customer, Reservation, ReservationStatus } from '@/engine/types';
+import { edgePassEnabled } from '@/lib/config';
 import { admin } from '@/lib/supabase/admin';
 import { shopDate, shopTime } from '@/lib/time';
 import { OrderCard } from './OrderCard';
@@ -14,6 +15,7 @@ const LANES: { status: ReservationStatus; title: string; hint: string }[] = [
 ];
 
 export default async function Board() {
+  const edgePass = edgePassEnabled();
   const db = admin();
   const now = new Date();
   const horizon = addDays(now, 7).toISOString();
@@ -39,7 +41,7 @@ export default async function Board() {
   return (
     <>
       <div className="mb-5 flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-2xl font-bold tracking-tight">Board</h1>
+        <h1 className="text-2xl font-bold tracking-tight">{edgePass ? 'Workboard' : 'Board'}</h1>
         <p className="text-sm text-ink-soft">
           {rows.filter((r) => r.status === 'booked' && shopDate(new Date(r.window_start)) === today).length} arriving
           today · {doneToday?.length ?? 0} picked up today
@@ -52,9 +54,9 @@ export default async function Board() {
             <section key={lane.status} aria-labelledby={`lane-${lane.status}`} className="min-w-0">
               <div className="mb-2 flex items-baseline justify-between px-1">
                 <h2 id={`lane-${lane.status}`} className="font-semibold">
-                  {lane.title} <span className="text-ink-soft">({items.length})</span>
+                  {edgePass && lane.status === 'ready' ? 'Sharpening complete' : lane.title} <span className="text-ink-soft">({items.length})</span>
                 </h2>
-                <span className="text-xs text-ink-soft">{lane.hint}</span>
+                <span className="text-xs text-ink-soft">{edgePass && lane.status === 'ready' ? 'Arrange pickup' : lane.hint}</span>
               </div>
               <div className="space-y-2">
                 {items.length === 0 && (
@@ -63,7 +65,7 @@ export default async function Board() {
                   </p>
                 )}
                 {items.map((r) => (
-                  <OrderCard key={r.id} reservation={r} customer={r.customer} isToday={shopDate(new Date(r.window_start)) === today} />
+                  <OrderCard key={r.id} reservation={r} customer={r.customer} edgePass={edgePass} isToday={shopDate(new Date(r.window_start)) === today} />
                 ))}
               </div>
             </section>

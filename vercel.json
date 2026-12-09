@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
+  "git": { "deploymentEnabled": { "edgepass-phase-1": false } },
   "regions": ["cle1"],
   "crons": [{ "path": "/api/cron/dispatch", "schedule": "*/5 * * * *" }],
   "headers": [

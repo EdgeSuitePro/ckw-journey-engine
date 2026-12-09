@@ -1,5 +1,6 @@
 import 'server-only';
 import { admin } from '@/lib/supabase/admin';
+import { edgePassEnabled, edgePassTestSends } from '@/lib/config';
 import { links } from './templates';
 import { createPaymentLink, squareConfigured } from '@/providers/square';
 import { JourneyError, recordEvent } from './engine';
@@ -16,14 +17,17 @@ async function getReservation(id: string): Promise<Reservation> {
   return data as Reservation;
 }
 
-export async function advance(reservationId: string, type: EventType, actor: string, opts: { amountCents?: number } = {}) {
+export async function advance(reservationId: string, type: EventType, actor: string, opts: { amountCents?: number; confirmedHandoff?: boolean; expectedLocker?: string } = {}) {
   const r = await getReservation(reservationId);
   const patch: Record<string, unknown> = {};
+  if (type === 'reservation.picked_up' && (edgePassEnabled() || r.locker_id) && !opts.confirmedHandoff) {
+    throw new JourneyError('Confirm the customer has received the order', 'invalid_transition');
+  }
 
   if (type === 'reservation.ready') {
     if (opts.amountCents != null) patch.amount_due_cents = opts.amountCents;
     const amount = opts.amountCents ?? r.amount_due_cents ?? 0;
-    if (amount > 0 && r.payment_status === 'unpaid' && squareConfigured()) {
+    if (amount > 0 && r.payment_status === 'unpaid' && !edgePassTestSends() && squareConfigured()) {
       try {
         const { data: c } = await admin().from('customers').select('email, phone').eq('id', r.customer_id).single();
         const link = await createPaymentLink({
@@ -52,6 +56,7 @@ export async function advance(reservationId: string, type: EventType, actor: str
     customerId: r.customer_id,
     reservationId: r.id,
     actor,
+    expectedLocker: opts.expectedLocker,
     idempotencyKey: `reservation:${r.id}:${type}`,
     reservationPatch: Object.keys(patch).length ? patch : undefined,
     payload: { from_status: r.status, ...(opts.amountCents != null ? { amount_due_cents: opts.amountCents } : {}) },

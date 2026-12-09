@@ -1,5 +1,6 @@
-import { BUSINESS, JOURNEY, appUrl } from '@/lib/config';
+import { BUSINESS, JOURNEY, appUrl, edgePassEnabled } from '@/lib/config';
 import { fmtDay, fmtSlot } from '@/lib/time';
+import { lockerInstructions } from './orderStatus';
 import type { Customer, Reservation } from './types';
 
 /**
@@ -28,19 +29,21 @@ export const sms = {
 
   dropoff_reminder: (c: Customer, r: Reservation) =>
     `Reminder ${firstName(c)}: your knife drop-off window is ${fmtSlot(r.window_start, r.window_end)}. ` +
-    `Need to change it? ${links.order(r)}`,
+    (edgePassEnabled() ? `Your order status: ${links.order(r)}` : `Need to change it? ${links.order(r)}`),
 
   missed_dropoff: (c: Customer, r: Reservation) =>
-    `Hi ${firstName(c)}, looks like we missed you today — no problem. Pick a new drop-off window here: ${links.order(r)}`,
+    `Hi ${firstName(c)}, looks like we missed you today — no problem. ` +
+    (edgePassEnabled() ? `Book a new drop-off window: ${links.reserve()}` : `Pick a new drop-off window here: ${links.order(r)}`),
 
   booking_cancelled: () =>
     `Your ${BUSINESS.name} reservation is cancelled. Whenever you're ready: ${links.reserve()}`,
 
   checked_in: (c: Customer, r: Reservation) =>
     `Got them, ${firstName(c)}! ${r.item_count > 0 ? `${r.item_count} item${r.item_count === 1 ? '' : 's'} checked in. ` : ''}` +
-    `We'll text you the moment they're ready. Track it: ${links.order(r)}`,
+    (edgePassEnabled() ? `Order status: ${links.order(r)}` : `We'll text you the moment they're ready. Track it: ${links.order(r)}`),
 
   ready: (c: Customer, r: Reservation) => {
+    if (r.locker_placed_at) return `Your Chef KnifeWorks order is ready for pickup. ${lockerInstructions(r)}`;
     const pay =
       r.payment_status === 'paid' || r.payment_status === 'comped'
         ? 'You\'re all paid up.'
@@ -114,7 +117,8 @@ export const email = {
       `See you ${fmtDay(r.window_start)}, ${esc(firstName(c))}`,
       [
         `Your drop-off window is <strong>${esc(fmtSlot(r.window_start, r.window_end))}</strong>. Confirmation code <strong>${esc(r.code)}</strong>.`,
-        `Bring your knives wrapped in a towel or in a sleeve. Your order page has directions and live status — we'll text you the moment everything is ready.`,
+        `Bring your knives wrapped in a towel or in a sleeve. Your order page has directions and live status.` +
+          (edgePassEnabled() ? '' : ` We'll text you the moment everything is ready.`),
       ],
       { label: 'View my order', href: links.order(r) },
     ),
@@ -125,14 +129,14 @@ export const email = {
     html: emailLayout(
       `Ready when you are, ${esc(firstName(c))}`,
       [
-        `Everything is sharpened, checked, and waiting for you.`,
+        r.locker_placed_at ? esc(lockerInstructions(r)) : `Everything is sharpened, checked, and waiting for you.`,
         r.payment_status === 'paid' || r.payment_status === 'comped'
           ? `You're all paid up.`
           : r.amount_due_cents
             ? `Your total is <strong>${money(r.amount_due_cents)}</strong>.${r.square_payment_link_url ? ` You can pay ahead so pickup is a quick grab-and-go.` : ''}`
             : '',
       ].filter(Boolean),
-      r.square_payment_link_url && r.payment_status !== 'paid'
+      r.locker_placed_at ? undefined : r.square_payment_link_url && r.payment_status !== 'paid'
         ? { label: 'Pay now', href: r.square_payment_link_url }
         : { label: 'Pickup details', href: links.order(r) },
     ),

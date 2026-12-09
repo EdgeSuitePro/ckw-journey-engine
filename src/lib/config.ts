@@ -45,4 +45,10 @@ export function appUrl(path = '') {
   return `${withScheme}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
+export const lockerLocation = () => process.env.EDGE_PASS_LOCKER_LOCATION?.trim();
+
+export const edgePassTestSends = () => process.env.EDGE_PASS_TEST_SENDS === 'true';
+
+export const edgePassEnabled = () => process.env.EDGE_PASS_ENABLED === 'true';
+
 export const GOOGLE_REVIEW_URL = process.env.GOOGLE_REVIEW_URL ?? 'https://www.google.com/maps';

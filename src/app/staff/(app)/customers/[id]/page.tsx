@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
+import { orderStatus } from '@/engine/orderStatus';
 import { STATUS_LABEL } from '@/engine/stateMachine';
 import { links } from '@/engine/templates';
 import type { Customer, Reservation } from '@/engine/types';
@@ -9,7 +10,8 @@ import { admin } from '@/lib/supabase/admin';
 import { requireStaff } from '@/lib/supabase/server';
 import { fmtDay, fmtSlot } from '@/lib/time';
 import { formatInTimeZone } from 'date-fns-tz';
-import { BUSINESS } from '@/lib/config';
+import { BUSINESS, edgePassEnabled } from '@/lib/config';
+import { OrderLinkActions } from '../../OrderLinkActions';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,7 +30,8 @@ const EVENT_LABEL: Record<string, string> = {
   'reservation.no_show': 'No-show',
   'reservation.checked_in': 'Checked in',
   'reservation.in_service': 'On the bench',
-  'reservation.ready': 'Marked ready',
+  'reservation.ready': 'Sharpening complete',
+  'reservation.locker_placed': 'Confirmed physical locker placement',
   'payment.received': 'Paid',
   'reservation.picked_up': 'Picked up',
   'review.clicked': 'Opened review link',
@@ -138,9 +141,10 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
                     <span className="font-mono text-xs">{r.code}</span> · {fmtSlot(r.window_start, r.window_end)}
                   </span>
                   <span className="text-ink-soft">
-                    {STATUS_LABEL[r.status]}
+                    {edgePassEnabled() || r.locker_id ? orderStatus(r, '').label : STATUS_LABEL[r.status]}
                     {r.amount_paid_cents != null && ` · $${(r.amount_paid_cents / 100).toFixed(2)}`}
                   </span>
+                  {edgePassEnabled() && <div className="w-full"><OrderLinkActions order={r} /></div>}
                 </li>
               ))}
             </ul>

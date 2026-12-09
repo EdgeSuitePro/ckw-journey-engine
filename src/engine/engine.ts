@@ -1,5 +1,6 @@
 import 'server-only';
 import { addMinutes } from 'date-fns';
+import { edgePassEnabled, edgePassTestSends } from '@/lib/config';
 import { admin } from '@/lib/supabase/admin';
 import { respectQuietHours } from '@/lib/time';
 import { sendEmail } from '@/providers/resend';
@@ -25,6 +26,7 @@ export interface RecordInput {
   payload?: Record<string, unknown>;
   /** Extra columns to set on the reservation along with the status move. */
   reservationPatch?: Record<string, unknown>;
+  expectedLocker?: string | null;
 }
 
 async function loadCustomer(id: string): Promise<Customer> {
@@ -71,12 +73,20 @@ export async function recordEvent(input: RecordInput): Promise<{ duplicate: bool
     }
     const patch: Record<string, unknown> = { ...(input.reservationPatch ?? {}), status: rule.to };
     if (rule.stamp) patch[rule.stamp] = new Date().toISOString();
-    const { data: moved, error } = await db
+    let move = db
       .from('reservations')
       .update(patch)
       .eq('id', input.reservationId)
-      .in('status', rule.from)
-      .select('id');
+      .in('status', rule.from);
+    if (input.type === 'reservation.picked_up' && (edgePassEnabled() || current.locker_id)) {
+      if (current.locker_id && !current.locker_placed_at) {
+        throw new JourneyError('Confirm physical locker placement first', 'invalid_transition');
+      }
+      const locker = input.expectedLocker ?? null;
+      move = locker ? move.eq('locker_id', locker).not('locker_placed_at', 'is', null) : move.is('locker_id', null);
+      move = move.in('payment_status', ['paid', 'comped']);
+    }
+    const { data: moved, error } = await move.select('id');
     if (error) throw new JourneyError(error.message, 'db');
     if (!moved?.length) {
       throw new JourneyError(`Can't go from "${current.status}" to "${rule.to}"`, 'invalid_transition');
@@ -241,6 +251,13 @@ export async function dispatchDue(limit = 25) {
       newerReservationCount = count ?? 0;
     }
 
+    if ((m.template === 'ready' || m.template === 'pickup_nudge') && m.guard !== 'locker_pickup' &&
+        (edgePassEnabled() || reservation?.locker_id)) {
+      await db.from('messages').update({ status: 'skipped', last_error: 'superseded by verified pickup' }).eq('id', m.id);
+      summary.skipped++;
+      continue;
+    }
+
     const verdict = checkGuard(m.guard, { now, channel: m.channel, customer, reservation, newerReservationCount });
     if (!verdict.ok) {
       await db.from('messages').update({ status: 'skipped', last_error: verdict.reason }).eq('id', m.id);
@@ -248,8 +265,9 @@ export async function dispatchDue(limit = 25) {
       continue;
     }
 
-    const result =
-      m.channel === 'sms'
+    const result = edgePassTestSends()
+      ? { ok: true, providerId: `test:${m.id}` }
+      : m.channel === 'sms'
         ? await sendSms(m.recipient, m.body)
         : await sendEmail(m.recipient, m.subject ?? 'Chef KnifeWorks', m.body, m.dedupe_key);
 
@@ -264,7 +282,7 @@ export async function dispatchDue(limit = 25) {
       summary.sent++;
     } else if (result.notConfigured) {
       await requeue(addMinutes(now, 30), result.error ?? 'provider not configured', true);
-    } else if (m.attempts < MAX_ATTEMPTS) {
+    } else if (m.guard !== 'locker_pickup' && m.attempts < MAX_ATTEMPTS) {
       await requeue(addMinutes(now, 5 * m.attempts), result.error ?? 'send failed');
     } else {
       await db.from('messages').update({ status: 'failed', last_error: result.error ?? 'send failed' }).eq('id', m.id);

@@ -19,6 +19,7 @@ export const EVENT_STAGE = {
   'reservation.checked_in': 'experience',
   'reservation.in_service': 'experience',
   'reservation.ready': 'experience',
+  'reservation.locker_placed': 'experience',
   'payment.link_sent': 'experience',
   'payment.received': 'experience',
   'reservation.picked_up': 'experience',
@@ -31,6 +32,7 @@ export type EventType = keyof typeof EVENT_STAGE;
 
 export type GuardName =
   | 'reservation_booked'
+  | 'locker_pickup'
   | 'reservation_ready'
   | 'review_eligible'
   | 'marketing_ok'
@@ -54,6 +56,9 @@ export interface Reservation {
   id: string;
   code: string;
   access_token: string;
+  locker_id?: string | null;
+  locker_code?: string | null;
+  locker_placed_at?: string | null;
   customer_id: string;
   window_start: string;
   window_end: string;

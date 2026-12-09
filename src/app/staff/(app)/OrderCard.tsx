@@ -2,12 +2,15 @@
 
 import Link from 'next/link';
 import { useActionState, useState } from 'react';
+import { lockerReady } from '@/engine/orderStatus';
 import { NEXT_ACTION } from '@/engine/stateMachine';
 import type { Customer, Reservation } from '@/engine/types';
 import { ITEM_TYPES, type ItemKey } from '@/lib/items';
 import { formatPhone } from '@/lib/phone';
 import { fmtSlot, fmtWindow } from '@/lib/time';
-import { advanceAction, markPaidAction, type ActionResult } from './actions';
+import { advanceAction, markPaidAction, updatePickupAction, type ActionResult } from './actions';
+
+import { OrderLinkActions } from './OrderLinkActions';
 
 const PAY_LABEL: Record<Reservation['payment_status'], string> = {
   unpaid: 'Unpaid',
@@ -17,14 +20,19 @@ const PAY_LABEL: Record<Reservation['payment_status'], string> = {
   refunded: 'Refunded',
 };
 
-export function OrderCard({ reservation: r, customer: c, isToday }: { reservation: Reservation; customer: Customer; isToday: boolean }) {
+export function OrderCard({ reservation: r, customer: c, isToday, edgePass }: { reservation: Reservation; customer: Customer; isToday: boolean; edgePass: boolean }) {
   const [advState, advance, advancing] = useActionState<ActionResult | null, FormData>(advanceAction, null);
   const [payState, pay, paying] = useActionState<ActionResult | null, FormData>(markPaidAction, null);
+  const [pickupState, updatePickup, updatingPickup] = useActionState<ActionResult | null, FormData>(updatePickupAction, null);
   const [showPay, setShowPay] = useState(false);
   const next = NEXT_ACTION[r.status];
   const paid = r.payment_status === 'paid' || r.payment_status === 'comped';
+  const pickup = edgePass || !!r.locker_id;
+  const receiving = pickup && next?.event === 'reservation.picked_up';
+  const canConfirmReceipt = !r.locker_id || lockerReady(r);
   const items = Object.entries(r.items ?? {}).filter(([, n]) => n > 0);
-  const error = (advState && !advState.ok && advState.error) || (payState && !payState.ok && payState.error);
+  const error = (advState && !advState.ok && advState.error) || (payState && !payState.ok && payState.error) ||
+    (pickupState && !pickupState.ok && pickupState.error);
 
   return (
     <article className="card p-3.5">
@@ -55,10 +63,19 @@ export function OrderCard({ reservation: r, customer: c, isToday }: { reservatio
         </p>
       )}
 
-      {next && (
-        <form action={advance} className="mt-3 flex gap-2">
+      {next && (!receiving || !paid || canConfirmReceipt) && (
+        <form action={advance} className="mt-3 flex flex-wrap gap-2">
           <input type="hidden" name="reservationId" value={r.id} />
           <input type="hidden" name="event" value={next.event} />
+          {receiving && paid && (
+            <>
+              <input type="hidden" name="expectedLocker" value={r.locker_id ?? ''} />
+              <label className="flex w-full items-center gap-2 text-sm">
+                <input type="checkbox" name="received" value="yes" required />
+                Customer has received the order
+              </label>
+            </>
+          )}
           {next.event === 'reservation.ready' && (
             <label className="flex-1">
               <span className="sr-only">Total due</span>
@@ -77,7 +94,8 @@ export function OrderCard({ reservation: r, customer: c, isToday }: { reservatio
             </button>
           ) : (
             <button className="btn btn-primary !min-h-[40px] flex-1 text-sm" disabled={advancing}>
-              {advancing ? '…' : next.label}
+              {advancing ? '…' : receiving ? 'Record pickup' :
+                pickup && next.event === 'reservation.ready' ? 'Finish sharpening' : next.label}
             </button>
           )}
         </form>
@@ -106,6 +124,49 @@ export function OrderCard({ reservation: r, customer: c, isToday }: { reservatio
           </button>
         </form>
       )}
+
+      {edgePass && r.status === 'ready' && (
+        <div className="mt-3 space-y-2 rounded-lg bg-paper p-2.5 text-sm">
+          <p className="font-semibold">{r.locker_id ? `Locker ${r.locker_id}` : 'Direct handoff'}</p>
+          {r.locker_placed_at ? (
+            <p>Physical placement confirmed. Check delivery in the customer timeline.</p>
+          ) : (
+            <>
+              {r.locker_id && <p>Assigned. Confirm only after placing the order inside.</p>}
+              <form action={updatePickup} className="flex flex-wrap gap-2">
+                <input type="hidden" name="reservationId" value={r.id} />
+                <label className="flex-1">Locker
+                  <input name="locker" defaultValue={r.locker_id ?? ''} maxLength={20} className="field !min-h-[40px]" />
+                </label>
+                <label className="flex-1">Access code
+                  <input name="lockerCode" defaultValue={r.locker_code ?? ''} maxLength={20} className="field !min-h-[40px]" />
+                </label>
+                <button name="pickupAction" value="assign" className="btn btn-ghost w-full" disabled={updatingPickup}>
+                  Save locker assignment
+                </button>
+                {r.locker_id && (
+                  <button name="pickupAction" value="direct" className="btn btn-ghost w-full" disabled={updatingPickup}>
+                    Switch to direct handoff
+                  </button>
+                )}
+              </form>
+              {r.locker_id && r.payment_status === 'paid' && r.paid_at && (
+                <form action={updatePickup}>
+                  <input type="hidden" name="reservationId" value={r.id} />
+                  <input type="hidden" name="pickupAction" value="placed" />
+                  <input type="hidden" name="locker" value={r.locker_id} />
+                  <input type="hidden" name="lockerCode" value={r.locker_code ?? ''} />
+                  <button className="btn btn-primary w-full" disabled={updatingPickup}>
+                    Confirm order is inside locker {r.locker_id}
+                  </button>
+                </form>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {edgePass && <OrderLinkActions order={r} />}
 
       {r.status === 'booked' && (
         <div className="mt-2 flex gap-3 text-xs">

@@ -2,11 +2,12 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { SiteHeader } from '@/components/Brand';
+import { orderStatus } from '@/engine/orderStatus';
 import { advance } from '@/engine/operations';
 import { STATUS_LABEL } from '@/engine/stateMachine';
 import { links } from '@/engine/templates';
 import type { Customer, Reservation, ReservationStatus } from '@/engine/types';
-import { BUSINESS, JOURNEY } from '@/lib/config';
+import { BUSINESS, JOURNEY, edgePassEnabled } from '@/lib/config';
 import { ITEM_TYPES, type ItemKey } from '@/lib/items';
 import { admin } from '@/lib/supabase/admin';
 import { fmtSlot } from '@/lib/time';
@@ -31,10 +32,36 @@ export default async function OrderPage({
   searchParams: Promise<{ new?: string }>;
 }) {
   const { token } = await params;
+  if (!/^[A-Za-z0-9_-]{24}$/.test(token)) notFound();
+
+  if (edgePassEnabled()) {
+    const { data: order } = await admin().from('reservations')
+      .select('status, window_start, window_end, payment_status, paid_at, locker_id, locker_code, locker_placed_at, square_payment_link_url')
+      .eq('access_token', token).maybeSingle();
+    if (!order) notFound();
+    const status = orderStatus(order, fmtSlot(order.window_start, order.window_end));
+    return (
+      <main className="mx-auto max-w-md px-5 pb-16 pt-12">
+        <p className="eyebrow">Chef KnifeWorks · Order Status</p>
+        <h1 className="mt-3 text-3xl font-bold tracking-tight">{status.label}</h1>
+        <p className="mt-4 text-lg text-ink-soft">{status.next}</p>
+        {order.status === 'ready' && order.payment_status === 'link_sent' && order.square_payment_link_url && (
+          <a className="btn btn-primary mt-6 w-full" href={order.square_payment_link_url}>Pay with Square</a>
+        )}
+        {BUSINESS.phoneDisplay && (
+          <a className="btn btn-ghost mt-4 w-full" href={`tel:${BUSINESS.phoneDisplay.replace(/[^+0-9]/g, '')}`}>
+            Call the shop
+          </a>
+        )}
+      </main>
+    );
+  }
+
   const { new: isNew } = await searchParams;
   const data = await load(token);
   if (!data) notFound();
   const { r, c } = data;
+  if (r.locker_id) notFound();
 
   async function cancel() {
     'use server';

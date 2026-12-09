@@ -1,5 +1,6 @@
 import { subDays } from 'date-fns';
-import { JOURNEY } from '@/lib/config';
+import { JOURNEY, edgePassEnabled } from '@/lib/config';
+import { lockerReady } from './orderStatus';
 import type { Channel, Customer, GuardName, Reservation } from './types';
 
 export interface GuardContext {
@@ -29,6 +30,9 @@ export function checkGuard(guard: GuardName | null | undefined, ctx: GuardContex
 
     case 'reservation_booked':
       return r?.status === 'booked' ? { ok: true } : { ok: false, reason: `reservation is ${r?.status ?? 'missing'}` };
+
+    case 'locker_pickup':
+      return edgePassEnabled() && r && lockerReady(r) ? { ok: true } : { ok: false, reason: 'locker pickup unavailable' };
 
     case 'reservation_ready':
       return r?.status === 'ready' ? { ok: true } : { ok: false, reason: `reservation is ${r?.status ?? 'missing'}` };

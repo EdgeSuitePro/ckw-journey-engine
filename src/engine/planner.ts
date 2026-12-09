@@ -1,5 +1,5 @@
 import { addHours, addMinutes, subHours } from 'date-fns';
-import { JOURNEY } from '@/lib/config';
+import { JOURNEY, edgePassEnabled } from '@/lib/config';
 import { daysLaterAt, shopDate, shopHour, shopTime } from '@/lib/time';
 import { email, sms } from './templates';
 import type { Customer, JourneyEvent, Plan, PlannedMessage, Reservation, Stage } from './types';
@@ -108,7 +108,7 @@ export function planForEvent(input: {
     }
 
     case 'reservation.ready': {
-      if (!r) break;
+      if (!r || edgePassEnabled() || r.locker_id) break;
       const key = `res:${r.id}`;
       if (canText) {
         add({ template: 'ready', stage: 'experience', channel: 'sms', body: sms.ready(c, r),
